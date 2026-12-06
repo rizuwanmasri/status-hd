@@ -202,17 +202,27 @@ async function doVideo(f,fi,nf){
   const cv=document.createElement('canvas');cv.width=W;cv.height=H;const c=cv.getContext('2d');
   const mode=st.mode==='fit'?'cover':st.mode;
   const stream=cv.captureStream(30);if(aDest)aDest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
-  const n=Math.max(1,Math.ceil(dur/st.seg-0.05)),ext=(mime||'video/mp4').includes('webm')?'webm':'mp4';
+  const n=Math.max(1,Math.ceil((dur-0.5)/st.seg)),ext=(mime||'video/mp4').includes('webm')?'webm':'mp4';
   for(let i=0;i<n;i++){
-    const s0=i*st.seg,s1=Math.min(dur,(i+1)*st.seg);V.currentTime=s0;await once(V,'seeked');draw(c,V,sw,sh,W,H,mode);
+    const s0=i*st.seg,s1=i===n-1?dur:(i+1)*st.seg;V.currentTime=s0;await once(V,'seeked');draw(c,V,sw,sh,W,H,mode);
     const rec=new MediaRecorder(stream,{mimeType:mime||undefined,videoBitsPerSecond:st.q===1080?8e6:4.5e6,audioBitsPerSecond:128000});
     const ch=[];rec.ondataavailable=e=>{if(e.data.size)ch.push(e.data)};const stop=new Promise(r=>rec.onstop=r);
     rec.start(1000);await V.play();
-    await new Promise(res=>{const tick=()=>{draw(c,V,sw,sh,W,H,mode);const p=(V.currentTime-s0)/(s1-s0);
+    await new Promise(res=>{let lastT=-1,lastC=performance.now(),fin=false;
+      const end=()=>{if(fin)return;fin=true;V.removeEventListener('ended',end);V.pause();res()};
+      V.addEventListener('ended',end);
+      const tick=()=>{if(fin)return;draw(c,V,sw,sh,W,H,mode);const now=performance.now(),t=V.currentTime;
+      if(t!==lastT){lastT=t;lastC=now}
+      const stall=now-lastC;
+      if(stall>1200&&t>=s1-1.5)return end();
+      if(stall>2500&&stall<2600)V.play().catch(()=>{});
+      if(stall>8000)return end();
+      const p=(V.currentTime-s0)/(s1-s0);
       $('#pbar').style.width=Math.min(100,p*100)+'%';setBar((fi+(i+Math.min(1,p))/n)/nf);
       $('#msg').textContent=`Video ${base(f.name)} · bahagian ${i+1}/${n} · ${Math.floor(V.currentTime-s0)}s / ${Math.round(s1-s0)}s`;
-      if(V.currentTime>=s1-0.04||V.ended){V.pause();res()}else requestAnimationFrame(tick)};requestAnimationFrame(tick)});
-    rec.stop();await stop;
+      if(V.currentTime>=s1-0.15||V.ended)end();else requestAnimationFrame(tick)};requestAnimationFrame(tick)});
+    try{rec.requestData()}catch(_){}rec.stop();await Promise.race([stop,new Promise(r=>setTimeout(r,4000))]);
+    if(!ch.length)throw new Error('rakaman kosong');
     const blob=new Blob(ch,{type:mime||'video/mp4'});
     add({name:`${base(f.name)}_HD${n>1?'_'+(i+1):''}.${ext}`,blob,url:URL.createObjectURL(blob),img:false,info:`${W}×${H} · ${Math.round(s1-s0)}s`});
   }
