@@ -127,6 +127,14 @@ input[type=range]{width:100%;accent-color:var(--ac);min-height:32px}
 </main>
 
 <section class="band" style="padding-top:0">
+  <div class="card">
+    <h2>Ekstrak lagu dari video</h2>
+    <label class="pick" for="xv" style="min-height:52px"><input id="xv" type="file" accept="video/*"><span id="xvTxt">＋ Pilih video untuk ambil lagunya</span></label>
+    <p class="hint">Audio disimpan sebagai fail WAV (kualiti penuh) dan terus sedia dipilih sebagai lagu di atas. Simpan melalui Kongsi → Save to Files.</p>
+  </div>
+</section>
+
+<section class="band" style="padding-top:0">
   <div class="row"><h2 style="margin:0">Hasil</h2><button class="sv" id="all" hidden>Kongsi semua</button></div>
   <ul class="res" id="res"><li class="empty" style="display:block">Belum ada hasil.</li></ul>
   <p class="hint" id="dlNote"></p>
@@ -161,7 +169,7 @@ const once=(el,ev)=>new Promise((res,rej)=>{const ok=()=>{cl();res()},bad=()=>{c
 
 dl=true;
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
-const fileOf=o=>new File([o.blob],o.name,{type:o.blob.type||(o.img?'image/jpeg':'video/mp4')});
+const fileOf=o=>new File([o.blob],o.name,{type:o.blob.type||(o.audio?'audio/wav':o.img?'image/jpeg':'video/mp4')});
 async function shareFiles(list){
   const fs=list.map(fileOf);
   if(navigator.canShare&&navigator.canShare({files:fs})){await navigator.share({files:fs});return}
@@ -230,6 +238,21 @@ function trimUI(){const s=+$('#tStart').value,l=+$('#tLen').value,d=pvSrc&&pvSrc
 let seekT=null;
 $('#tStart').addEventListener('input',()=>{trimUI();if(pvSrc&&pvSrc.dur){clearTimeout(seekT);seekT=setTimeout(()=>{const v=pvSrc.el;v.currentTime=+$('#tStart').value;v.addEventListener('seeked',redraw,{once:true})},80)}});
 $('#tLen').addEventListener('input',trimUI);
+function toWav(buf){const ch=Math.min(2,buf.numberOfChannels),sr=buf.sampleRate,len=buf.length,ab=new ArrayBuffer(44+len*ch*2),v=new DataView(ab);
+  const ws=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};
+  ws(0,'RIFF');v.setUint32(4,36+len*ch*2,true);ws(8,'WAVE');ws(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,ch,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*ch*2,true);v.setUint16(32,ch*2,true);v.setUint16(34,16,true);ws(36,'data');v.setUint32(40,len*ch*2,true);
+  const d=[];for(let c=0;c<ch;c++)d.push(buf.getChannelData(c));let o=44;
+  for(let i=0;i<len;i++)for(let c=0;c<ch;c++){let s=Math.max(-1,Math.min(1,d[c][i]));v.setInt16(o,s<0?s*0x8000:s*0x7fff,true);o+=2}
+  return new Blob([ab],{type:'audio/wav'})}
+$('#xv').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;$('#xvTxt').textContent='Mengekstrak lagu…';
+  try{ensureAudio();const ab=await f.arrayBuffer();const buf=await new Promise((ok,no)=>{const pr=actx.decodeAudioData(ab,ok,no);if(pr&&pr.then)pr.then(ok,no)});
+    if(!buf||buf.duration<0.5)throw 0;const blob=toWav(buf),nm=base(f.name)+'_lagu.wav';
+    add({name:nm,blob,url:URL.createObjectURL(blob),audio:true,info:`${mmss(buf.duration)} · WAV`});
+    songBuf=buf;$('#songTxt').textContent='♪ '+nm+' · tukar';const s=$('#sStart');s.max=Math.max(0,Math.floor(buf.duration-5));s.value=0;$('#sStartV').textContent='0';$('#songOpts').hidden=false;
+    $('#xvTxt').textContent='Siap: '+nm+' · pilih video lain';$('#msg').textContent='Lagu diekstrak dan sedia digunakan sebagai lagu.'}
+  catch(err){$('#xvTxt').textContent='Video ini tiada audio atau tak dapat dibaca. Cuba video lain.'}
+  e.target.value=''});
 function pickMime(){const l=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'];if(!window.MediaRecorder)return null;return l.find(m=>MediaRecorder.isTypeSupported(m))||''}
 const setBar=p=>{$('#bar').style.width=(p*100).toFixed(1)+'%'};
 const base=n=>n.replace(/\.[^.]+$/,'');
@@ -295,7 +318,7 @@ async function doVideo(f,fi,nf){
 
 function add(o){outs.push(o);render()}
 function render(){const r=$('#res');if(!outs.length){r.innerHTML='<li class="empty" style="display:block">Belum ada hasil.</li>';$('#all').hidden=true;return}
-  r.innerHTML=outs.map((o,i)=>`<li>${o.img?`<img class="th" src="${o.url}" alt="">`:`<video class="th" src="${o.url}#t=0.5" muted playsinline preload="metadata"></video>`}<div><b>${esc(o.name)}</b><small>${esc(o.info)} · ${mb(o.blob.size)}</small></div>${dl?`<button class="sv" data-i="${i}">Kongsi</button>`:'<span></span>'}</li>`).join('');
+  r.innerHTML=outs.map((o,i)=>`<li>${o.audio?`<div class="th" style="display:grid;place-items:center;color:var(--ac);font-size:28px">♪</div>`:o.img?`<img class="th" src="${o.url}" alt="">`:`<video class="th" src="${o.url}#t=0.5" muted playsinline preload="metadata"></video>`}<div><b>${esc(o.name)}</b><small>${esc(o.info)} · ${mb(o.blob.size)}</small></div>${dl?`<button class="sv" data-i="${i}">Kongsi</button>`:'<span></span>'}</li>`).join('');
   $('#all').hidden=!dl||outs.length<2}
 async function save(list){try{await shareFiles(list)}catch(e){if(e&&e.name!=='AbortError')$('#msg').textContent='Tidak dapat kongsi: '+(e.message||'ralat')}}
 $('#res').addEventListener('click',e=>{const b=e.target.closest('.sv');if(b)save([outs[+b.dataset.i]])});
