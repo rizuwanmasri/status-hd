@@ -91,10 +91,18 @@ input[type=range]{width:100%;accent-color:var(--ac);min-height:32px}
         </div>
       </div>
       <div>
-        <label class="lb">Potong video setiap</label>
+        <label class="lb">Potong video</label>
         <div class="seg" data-k="seg">
           <button data-v="60" aria-pressed="true">60 saat</button>
           <button data-v="30" aria-pressed="false">30 saat</button>
+          <button data-v="trim" aria-pressed="false">Pilih bahagian</button>
+        </div>
+        <div class="songo" id="trimOpts" hidden>
+          <label for="tStart">Mula pada <b id="tStartV">0:00</b></label>
+          <input type="range" id="tStart" min="0" max="0" value="0" step="1">
+          <label for="tLen">Panjang <b id="tLenV">60 saat</b> · hingga <b id="tEndV">1:00</b></label>
+          <input type="range" id="tLen" min="5" max="60" value="60" step="1">
+          <p class="hint" style="margin:0">Pratonton di telefon menunjukkan saat mula. Satu klip sahaja dihasilkan.</p>
         </div>
       </div>
       <div>
@@ -183,7 +191,7 @@ let pvSrc=null;
 async function preview(){
   const f=files[0];if(!f){pvSrc=null;blank();return}
   try{
-    if(f.type.startsWith('video')){const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.src=URL.createObjectURL(f);await once(v,'loadeddata');v.currentTime=Math.min(1,v.duration/2||0);await once(v,'seeked');pvSrc={el:v,w:v.videoWidth,h:v.videoHeight}}
+    if(f.type.startsWith('video')){const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.src=URL.createObjectURL(f);await once(v,'loadeddata');v.currentTime=Math.min(1,v.duration/2||0);await once(v,'seeked');pvSrc={el:v,w:v.videoWidth,h:v.videoHeight,dur:v.duration};$('#tStart').max=Math.max(0,Math.floor(v.duration-1));$('#tStart').value=0;trimUI()}
     else{const b=await createImageBitmap(f);pvSrc={el:b,w:b.width,h:b.height}}
     redraw();
   }catch(e){blank()}
@@ -193,7 +201,8 @@ function redraw(){if(!pvSrc)return;const[W,H]=dims(pvSrc.w,pvSrc.h,st.mode,1080)
   else draw(pc,pvSrc.el,pvSrc.w,pvSrc.h,540,960,st.mode)}
 
 document.querySelectorAll('.seg').forEach(g=>g.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||busy)return;
-  g.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));const k=g.dataset.k;st[k]=k==='mode'?b.dataset.v:+b.dataset.v;
+  g.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));const k=g.dataset.k,v=b.dataset.v;st[k]=isNaN(+v)?v:+v;
+  if(k==='seg'){$('#trimOpts').hidden=st.seg!=='trim';trimUI()}
   if(k==='mode'){$('#modeHint').textContent=hints[st.mode];redraw()}}));
 
 $('#f').addEventListener('change',e=>{files=[...e.target.files].filter(f=>/^(image|video)\//.test(f.type));
@@ -215,6 +224,12 @@ $('#songClr').addEventListener('click',()=>{songBuf=null;$('#song').value='';$('
 function songPlay(at){if(!songBuf||!actx)return;songStop();const n=actx.createBufferSource();n.buffer=songBuf;n.loop=true;n.connect(songGain);
   const off=(+$('#sStart').value+at)%songBuf.duration,t=actx.currentTime;songGain.gain.cancelScheduledValues(t);songGain.gain.setValueAtTime(0,t);songGain.gain.linearRampToValueAtTime(1,t+0.4);n.start(t,off);songNode=n}
 function songStop(){if(songNode){try{songNode.stop()}catch(e){}songNode.disconnect();songNode=null}}
+const mmss=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+function trimUI(){const s=+$('#tStart').value,l=+$('#tLen').value,d=pvSrc&&pvSrc.dur||Infinity;
+  $('#tStartV').textContent=mmss(s);$('#tLenV').textContent=l+' saat';$('#tEndV').textContent=mmss(Math.min(d,s+l))}
+let seekT=null;
+$('#tStart').addEventListener('input',()=>{trimUI();if(pvSrc&&pvSrc.dur){clearTimeout(seekT);seekT=setTimeout(()=>{const v=pvSrc.el;v.currentTime=+$('#tStart').value;v.addEventListener('seeked',redraw,{once:true})},80)}});
+$('#tLen').addEventListener('input',trimUI);
 function pickMime(){const l=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'];if(!window.MediaRecorder)return null;return l.find(m=>MediaRecorder.isTypeSupported(m))||''}
 const setBar=p=>{$('#bar').style.width=(p*100).toFixed(1)+'%'};
 const base=n=>n.replace(/\.[^.]+$/,'');
@@ -248,12 +263,15 @@ async function doVideo(f,fi,nf){
   const cv=document.createElement('canvas');cv.width=W;cv.height=H;const c=cv.getContext('2d');
   const mode=st.mode==='fit'?'cover':st.mode;
   const stream=cv.captureStream(30);if(aDest)aDest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
-  const n=Math.max(1,Math.ceil((dur-0.5)/st.seg)),ext=(mime||'video/mp4').includes('webm')?'webm':'mp4';
+  let segs=[];
+  if(st.seg==='trim'){const a=Math.min(+$('#tStart').value,Math.max(0,dur-1));segs=[[a,Math.min(dur,a+(+$('#tLen').value))]]}
+  else{const k=Math.max(1,Math.ceil((dur-0.5)/st.seg));for(let j=0;j<k;j++)segs.push([j*st.seg,j===k-1?dur:(j+1)*st.seg])}
+  const n=segs.length,ext=(mime||'video/mp4').includes('webm')?'webm':'mp4';
   for(let i=0;i<n;i++){
-    const s0=i*st.seg,s1=i===n-1?dur:(i+1)*st.seg;V.currentTime=s0;await once(V,'seeked');draw(c,V,sw,sh,W,H,mode);
+    const[s0,s1]=segs[i];V.currentTime=s0;await once(V,'seeked');draw(c,V,sw,sh,W,H,mode);
     const rec=new MediaRecorder(stream,{mimeType:mime||undefined,videoBitsPerSecond:st.q===1080?8e6:4.5e6,audioBitsPerSecond:128000});
     const ch=[];rec.ondataavailable=e=>{if(e.data.size)ch.push(e.data)};const stop=new Promise(r=>rec.onstop=r);
-    rec.start(1000);await V.play();songPlay(s0);
+    rec.start(1000);await V.play();songPlay(st.seg==='trim'?0:s0);
     await new Promise(res=>{let lastT=-1,lastC=performance.now(),fin=false;
       const end=()=>{if(fin)return;fin=true;songStop();V.removeEventListener('ended',end);V.pause();res()};
       V.addEventListener('ended',end);
